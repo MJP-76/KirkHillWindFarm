@@ -134,15 +134,14 @@ the stable release yet.
 
 ## What's in the latest release
 
-**v4.19.0** is the latest **stable** release: the forecast series — the
-integration now takes its forecast from the wind farm's own API instead of
-Open-Meteo, exposes the dashboard's P50/P75/P90 expectations, and reads the
-generation forecast that was already arriving.
+**v4.19.2** is the latest **stable** release: the SCADA card's Return on
+investment panel now widens with the Owner and Site panels on narrow screens,
+so its outline no longer crosses its own labels. It also carries v4.19.1's
+changes — the card escapes timestamps it cannot parse, and the site pop-out
+gains forecast & expectation charts.
 
-**v4.19.1** is the current **pre-release**: the SCADA card escapes
-timestamps it cannot parse, and the site pop-out gains forecast &
-expectation charts. To be offered it, turn on **Pre-release** (above). See
-the [changelog](https://github.com/MJP-76/KirkHillWindFarm/blob/main/CHANGELOG.md)
+No pre-release is currently open. See the
+[changelog](https://github.com/MJP-76/KirkHillWindFarm/blob/main/CHANGELOG.md)
 for the full history.
 
 ## Reporting a pre-release problem

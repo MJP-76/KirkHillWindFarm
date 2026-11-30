@@ -342,6 +342,16 @@ reached the same conclusion independently.
 
 Completed releases, newest first. Preserved for reference.
 
+### v4.19.2 (stable, 2026-11-30)
+
+- **Return on investment panel widening** (#174) — `_fitValueColumns()` now
+  includes `[data-roi-panel='group']` in the loop that widens Owner and Site,
+  so the ROI outline follows its text at narrow widths instead of crossing
+  it. 439 passed, 1 skipped.
+- **Pending:** device confirmation of #174 — the reporter's Android handset
+  and an emulator check. Published stable ahead of that at the owner's
+  instruction; see `docs/development/decisions.md`.
+
 ### v4.19.1 (pre-release, 2026-11-04)
 
 - **SCADA card escape fix** — `_fmtTime`'s unparseable fallback now runs
