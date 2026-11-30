@@ -3510,7 +3510,7 @@ _buildHeaderChips(layout) {
       genX
     );
 
-    root.querySelectorAll("[data-user-gen='panel'], [data-site-gen='panel']").forEach((panel) => {
+    root.querySelectorAll("[data-user-gen='panel'], [data-site-gen='panel'], [data-roi-panel='group']").forEach((panel) => {
       const rect = panel.querySelector("rect");
       if (rect) {
         rect.setAttribute("x", panelLeft);
