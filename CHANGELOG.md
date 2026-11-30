@@ -2,6 +2,24 @@
 
 All notable changes to the Kirk Hill Wind Farm integration.
 
+## Version 4.19.2
+
+**Stable release** — published 2026-11-30 on the owner's instruction. It
+carries v4.19.1's changes and the #174 layout fix below. 439 tests passed,
+one skipped.
+
+- **The Return on investment panel widens with the Owner and Site panels**
+  (#174) — on a narrow screen the label column shifts left to clear the
+  numbers, and `_fitValueColumns()` widens Owner and Site leftward to follow
+  it. The ROI panel was left out of that loop, so its outline stayed where it
+  was while its text moved, and the border crossed "Return on investment",
+  "Measure" and the row labels. It is now in the same loop and widens with
+  them. Reported from an Android phone; the design has enough slack on a
+  desktop card that the shift never triggers there.
+- **Not covered by CI** — frontend only. After updating, on a narrow window,
+  check the ROI outline contains its text and still lines up with Owner and
+  Site.
+
 ## Version 4.19.1
 
 **Testing pre-release.** The SCADA card's time fields escape what they

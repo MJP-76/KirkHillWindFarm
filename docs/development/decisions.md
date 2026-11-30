@@ -895,6 +895,17 @@ decision changes.
 
 ## Deployment state
 
+- **2026-11-30 — `main` is at `4.19.2`, published as **stable** on the
+  owner's explicit instruction, overriding the pre-release-first rule for
+  this release; no pre-release is open and `4.19.1`'s changes ship inside
+  it.** Contents: #174, the Return on investment panel added to the panel
+  loop in `_fitValueColumns()`. That fix is frontend-only and had not been
+  rendered on a device when it shipped — the reporter's Android handset and
+  an emulator check are still outstanding — so the usual testing window was
+  skipped deliberately, not overlooked. Nothing is deployed by releasing:
+  files reach this host only when `origin/main` is mirrored, and a
+  frontend-only change reaches a browser on refresh, with no restart.
+
 - **2026-11-04 (later) — `main` is at `4.19.1`, published as a
   **pre-release**; `4.19.0` remains the latest stable until the owner has
   tested it. This supersedes the promotion note below.** Contents: the
