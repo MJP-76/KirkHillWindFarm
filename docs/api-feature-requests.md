@@ -75,7 +75,7 @@ Either approach works — a dedicated field is cleaner but new state_text values
 
 **Labels:** enhancement
 
-**Status:** asked upstream — awaiting feedback
+**Status:** granted 2026-12-12 — both things asked for below were shipped
 
 ---
 
@@ -104,3 +104,13 @@ Either:
 2. **A changelog feed** — RSS, Atom or JSON, covering `/api-docs/changelog.md`. This would not unblock the spec download, but it would let a client detect upstream changes with no credentials at all.
 
 Either is sufficient on its own: (1) solves the sync outright, (2) is a useful addition on top of it. There is currently no feed at any obvious path — the docs page, the spec and the Postman collection contain no `rss`, `atom`, `feed` or `webhook` reference.
+
+### Answered 2026-12-12
+
+Upstream shipped **both**, plus the ETag we did not ask for:
+
+1. **The spec, readable with an API key** — `GET /api/docs/openapi.yaml` with `Authorization: Bearer <kh_live_…>`, generated under Account → API keys. The path moved: `/api-docs` now redirects to the home page and `/api/docs` is a 404, so there is no public HTML docs page any more — the changelog and download links live inside the signed-in app, under *Integrations*. Anonymous access answers `401 {"message": "Use an API key in the Authorization: Bearer header."}`.
+2. **A changelog feed** — `GET /api/docs/changelog.rss`, same header. It therefore needs the same key as the spec, so the hope of credential-free change detection did not land; an RSS reader must also support custom HTTP headers.
+3. **ETags** — `If-None-Match` is honoured, so a spec that has not changed answers `304 Not Modified` with no body.
+
+What we changed: `scripts/openapi_check.py` now sends the key as a Bearer token instead of signing in through `/dashboard-api/login`, records the last-seen ETag in `.github/openapi-etag` and sends it back as `If-None-Match`, and `.github/workflows/openapi-sync.yml` reads the key from the `KH_API_KEY` repository secret. The `KH_DASHBOARD_EMAIL` / `KH_DASHBOARD_PASSWORD` sign-in route is gone — those secrets were never added, and nothing needs them now.

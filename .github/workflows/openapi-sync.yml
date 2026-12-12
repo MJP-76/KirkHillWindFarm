@@ -1,21 +1,24 @@
-# The upstream dashboard publishes a build stamp (data-release-id) on
-# /api-docs and the spec itself at /api-docs/openapi.yaml. This runs daily and
-# only downloads the spec when that stamp moved since the last sync. If the
-# spec's *content* differs, it refreshes openapi.yaml at the repo root,
-# records the release in .github/openapi-release-id, and opens (or updates) a
-# PR listing what is new upstream.
+# The upstream dashboard publishes a build stamp (data-release-id) on / and
+# the spec itself at /api/docs/openapi.yaml, which is read with an API key.
+# This runs daily and only downloads the spec when that stamp moved since the
+# last sync -- and a recorded ETag (If-None-Match) skips even that download
+# when the stamp moved but the spec did not. If the spec's *content* differs,
+# it refreshes openapi.yaml at the repo root, records the release in
+# .github/openapi-release-id and the ETag in .github/openapi-etag, and opens
+# (or updates) a PR listing what is new upstream.
 #
 # PR_TOKEN (optional, contents + pull_requests scope): pushes made with the
 # default GITHUB_TOKEN do not trigger CI, and main requires those checks --
 # so without a token the bot PR would sit forever with no checks reported.
 # The workflow falls back to the default token and still opens the PR.
 #
-# KH_DASHBOARD_EMAIL / KH_DASHBOARD_PASSWORD: the dashboard stopped serving
-# /api-docs and its spec anonymously in its 2026-10-23 release. Member
-# credentials let scripts/openapi_check.py sign in through the dashboard's own
-# JSON endpoint (/dashboard-api/login) before fetching the spec. Without them
-# the check fails with an explicit "spec is no longer public" message. The
-# account must not require a two-factor code, which CI cannot supply.
+# KH_API_KEY: the dashboard's 2026-12 release moved the spec to
+# /api/docs/openapi.yaml and serves it to API keys only, answered as
+# 401 {"message": "Use an API key in the Authorization: Bearer header."}.
+# Generate a key under Account -> API keys and store it as a repository
+# secret named KH_API_KEY. scripts/openapi_check.py sends it as a Bearer
+# token, never prints it, and fails with an explicit "KH_API_KEY is not set"
+# message when the secret is missing.
 name: OpenAPI sync
 
 on:
@@ -58,8 +61,7 @@ jobs:
       - name: Check for a new upstream release
         id: check
         env:
-          KH_DASHBOARD_EMAIL: ${{ secrets.KH_DASHBOARD_EMAIL }}
-          KH_DASHBOARD_PASSWORD: ${{ secrets.KH_DASHBOARD_PASSWORD }}
+          KH_API_KEY: ${{ secrets.KH_API_KEY }}
         run: |
           python scripts/openapi_check.py check \
             --summary "$RUNNER_TEMP/openapi-summary.md" \
@@ -103,6 +105,9 @@ jobs:
           # push is safe: only this workflow ever writes this branch.
           git checkout -B chore/openapi-sync
           git add openapi.yaml .github/openapi-release-id
+          # Only written when upstream sent an ETag; a missing file must not
+          # fail the push.
+          if [ -f .github/openapi-etag ]; then git add .github/openapi-etag; fi
           git commit -m "Sync openapi.yaml from upstream release ${{ steps.check.outputs.release }}"
           git push --force origin chore/openapi-sync
           open_prs=$(gh pr list --head chore/openapi-sync --state open --json url --jq 'length')

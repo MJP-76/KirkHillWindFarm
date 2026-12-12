@@ -2,7 +2,8 @@
 
 The dashboard publishes two things this check uses:
 
-- ``https://dashboard.kirkhillcoop.org/api-docs/openapi.yaml`` -- the spec.
+- ``https://dashboard.kirkhillcoop.org/api/docs/openapi.yaml`` -- the spec,
+  read with an API key in ``Authorization: Bearer …``.
 - ``https://dashboard.kirkhillcoop.org/`` -- an HTML page carrying
   ``data-release-id="<UTC timestamp>-<git sha>"``, a build stamp that changes
   exactly when the dashboard is redeployed.
@@ -26,17 +27,20 @@ is the workflow's job (``.github/workflows/openapi-check.yml``), which also runs
 ``tests/test_openapi_contract.py`` against the refreshed spec and reports the
 result in the PR body.
 
-The dashboard stopped serving the spec anonymously in its 2026-10-23 release:
-``/api-docs`` and its spec now need a signed-in session, and an anonymous
-request is redirected to the home page or answered
-``401 {"message": "Please sign in to view API documentation."}``. When
-``KH_DASHBOARD_EMAIL`` and ``KH_DASHBOARD_PASSWORD`` are set, the script signs
-in through the dashboard's own JSON endpoint first -- the same route the web
-app uses, ``POST /dashboard-api/login`` with an ``X-XSRF-TOKEN`` header taken
-from the ``XSRF-TOKEN`` cookie. Without credentials it stays anonymous. Either
-way the body is checked before it reaches the YAML parser, so an HTML page or
-an auth gate fails with an explicit message instead of a PyYAML scanner error
-pointing at a ``<script>`` block.
+The dashboard stopped serving the spec anonymously in its 2026-10-23 release,
+and its 2026-12 release moved the spec to ``/api/docs/openapi.yaml`` and
+replaced the sign-in session with an API key: an unauthenticated request is
+answered ``401 {"message": "Use an API key in the Authorization: Bearer
+header."}``. The key comes from ``KH_API_KEY`` in the environment (a
+repository secret) and is sent as ``Authorization: Bearer …``; its value is
+never printed or written down.
+
+The spec is also fetched conditionally: ``If-None-Match`` carries the ETag
+recorded in ``.github/openapi-etag``, so a spec that has not changed answers
+``304 Not Modified`` and is not downloaded again. Either way the body is
+checked before it reaches the YAML parser, so an HTML page or an auth gate
+fails with an explicit message instead of a PyYAML scanner error pointing at
+a ``<script>`` block.
 
 Run ``python scripts/openapi_check.py check --dry-run`` to see what would
 change without touching anything.
@@ -45,12 +49,10 @@ change without touching anything.
 from __future__ import annotations
 
 import argparse
-import http.cookiejar
 import json
 import os
 import re
 import urllib.error
-import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,16 +62,14 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 SPEC_FILE = ROOT / "openapi.yaml"
 RELEASE_FILE = ROOT / ".github" / "openapi-release-id"
+ETAG_FILE = ROOT / ".github" / "openapi-etag"
 BASE_URL = "https://dashboard.kirkhillcoop.org"
 HOME_URL = f"{BASE_URL}/"
-DOCS_URL = f"{BASE_URL}/api-docs"
+DOCS_URL = f"{BASE_URL}/api/docs"
 SPEC_URL = f"{DOCS_URL}/openapi.yaml"
-LOGIN_URL = f"{BASE_URL}/dashboard-api/login"
-EMAIL_ENV = "KH_DASHBOARD_EMAIL"
-PASSWORD_ENV = "KH_DASHBOARD_PASSWORD"
+KEY_ENV = "KH_API_KEY"
 RELEASE_RE = re.compile(r'data-release-id="([^"]+)"')
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
-SIGN_IN_RE = re.compile(r'Please sign in[^"]*', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -81,6 +81,7 @@ class HttpResponse:
     status: int
     content_type: str
     body: str
+    etag: str = ""
 
     @property
     def looks_like_html(self) -> bool:
@@ -89,17 +90,17 @@ class HttpResponse:
         return self.body.lstrip().startswith("<")
 
 
-def _open(request: urllib.request.Request, opener: urllib.request.OpenerDirector | None) -> HttpResponse:
+def _open(request: urllib.request.Request) -> HttpResponse:
     """Perform ``request``. An HTTP error is returned, not raised: the body explains it."""
-    open_url = opener.open if opener is not None else urllib.request.urlopen
     try:
-        with open_url(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=30) as response:
             return HttpResponse(
                 url=request.full_url,
                 final_url=response.geturl(),
                 status=response.status,
                 content_type=response.headers.get_content_type(),
                 body=response.read().decode("utf-8"),
+                etag=response.headers.get("ETag", ""),
             )
     except urllib.error.HTTPError as error:
         return HttpResponse(
@@ -108,6 +109,7 @@ def _open(request: urllib.request.Request, opener: urllib.request.OpenerDirector
             status=error.code,
             content_type=error.headers.get_content_type() if error.headers else "",
             body=error.read().decode("utf-8", errors="replace"),
+            etag=error.headers.get("ETag", "") if error.headers else "",
         )
     except (urllib.error.URLError, TimeoutError, UnicodeDecodeError) as error:
         # A transport problem must fail the run loudly: silently reporting "no
@@ -115,33 +117,27 @@ def _open(request: urllib.request.Request, opener: urllib.request.OpenerDirector
         raise SystemExit(f"Could not fetch {request.full_url}: {error}") from error
 
 
-def http_get(url: str, opener: urllib.request.OpenerDirector | None = None) -> HttpResponse:
-    request = urllib.request.Request(url, headers={"User-Agent": "kirkhill-openapi-check/1.0"})
-    return _open(request, opener)
+def http_get(url: str, headers: dict[str, str] | None = None) -> HttpResponse:
+    request = urllib.request.Request(url, headers={"User-Agent": "kirkhill-openapi-check/1.0", **(headers or {})})
+    return _open(request)
 
 
-def http_post_json(
-    url: str, payload: dict, headers: dict[str, str], opener: urllib.request.OpenerDirector
-) -> HttpResponse:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
-        headers={
-            "User-Agent": "kirkhill-openapi-check/1.0",
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            **headers,
-        },
-    )
-    return _open(request, opener)
+def api_key() -> str:
+    """The dashboard API key, read from the environment.
 
-
-def _cookie_value(jar: http.cookiejar.CookieJar, name: str) -> str:
-    for cookie in jar:
-        if cookie.name == name:
-            return urllib.parse.unquote(cookie.value)
-    return ""
+    ``KH_API_KEY`` is a repository secret, so the value is never printed,
+    logged or written to a file. A missing key fails here, before any request,
+    so a run that cannot authenticate says so on the day it happens rather
+    than the next time upstream ships.
+    """
+    key = os.environ.get(KEY_ENV, "").strip()
+    if not key:
+        raise SystemExit(
+            f"{KEY_ENV} is not set. Create a key in the dashboard under "
+            f"Account -> API keys and store it as a repository secret named {KEY_ENV}; "
+            "the daily sync cannot read the spec without it."
+        )
+    return key
 
 
 def _message(body: str) -> str:
@@ -156,78 +152,37 @@ def _message(body: str) -> str:
     return message if isinstance(message, str) else ""
 
 
-def sign_in(opener: urllib.request.OpenerDirector, jar: http.cookiejar.CookieJar) -> bool:
-    """Sign in through the dashboard's JSON endpoint. Returns True when it did.
-
-    ``KH_DASHBOARD_EMAIL`` and ``KH_DASHBOARD_PASSWORD`` are read from the
-    environment so the workflow can pass repository secrets; nothing is logged
-    beyond success or the upstream failure message.
-    """
-    email = os.environ.get(EMAIL_ENV, "").strip()
-    password = os.environ.get(PASSWORD_ENV, "")
-    if not email and not password:
-        print("No dashboard credentials configured; fetching the spec anonymously.")
-        return False
-    if not email or not password:
-        raise SystemExit(f"Set both {EMAIL_ENV} and {PASSWORD_ENV}, or neither.")
-
-    # The login endpoint needs the XSRF-TOKEN cookie from a prior page load,
-    # exactly as the dashboard's own client does.
-    home = http_get(HOME_URL, opener)
-    token = _cookie_value(jar, "XSRF-TOKEN")
-    if not token:
-        raise SystemExit(f"Dashboard sign-in failed: {HOME_URL} answered {home.status} but set no XSRF-TOKEN cookie.")
-
-    response = http_post_json(
-        LOGIN_URL,
-        {"email": email, "password": password, "stay_logged_in": True},
-        {"X-XSRF-TOKEN": token},
-        opener,
-    )
-    detail = _message(response.body).rstrip(".") or "no message from the dashboard"
-    if response.status != 200:
-        raise SystemExit(
-            f"Dashboard sign-in failed ({response.status}): {detail}. "
-            f"Check the {EMAIL_ENV}/{PASSWORD_ENV} secrets. "
-            "If the account uses two-factor authentication, CI cannot complete that step."
-        )
-    try:
-        payload = json.loads(response.body)
-    except json.JSONDecodeError:
-        payload = {}
-    if isinstance(payload, dict) and payload.get("requires_two_factor"):
-        raise SystemExit(
-            "Dashboard sign-in asked for a two-factor code, which this workflow cannot supply. "
-            "Use an account without 2FA for the sync, or fetch the spec manually."
-        )
-    print("Signed in to the dashboard.")
-    return True
-
-
-def _spec_unavailable(response: HttpResponse, authenticated: bool) -> str:
+def _spec_unavailable(response: HttpResponse) -> str:
     """Explain, in one line, why the spec could not be read as YAML."""
     details = f"{SPEC_URL} answered {response.status}"
     if response.content_type:
         details += f" ({response.content_type})"
     if response.final_url != SPEC_URL:
         details += f" after redirecting to {response.final_url}"
-    sign_in = SIGN_IN_RE.search(response.body)
-    if sign_in:
-        details += f' with "{sign_in.group(0)}"'
-    if authenticated:
+    # Upstream's own words, quoted verbatim: the trailing period is theirs.
+    message = _message(response.body)
+    if message:
+        details += f' with "{message}"'
+    if response.status in (401, 403):
         return (
-            f"The signed-in session still could not read the spec: {details}. "
-            "The account may have lost access; check the credential, or fetch the spec manually."
+            f"The upstream spec refused the API key: {details}. "
+            f"Check the {KEY_ENV} repository secret -- a key expires after 90 days "
+            "of inactivity and must be reactivated in the dashboard account settings."
+        )
+    if response.status == 423:
+        return (
+            f"The upstream API is held until the dashboard password is changed: {details}. "
+            "Change it in the dashboard account settings, then refresh the key."
         )
     return (
-        f"The upstream spec is no longer public: {details}, so there is nothing to parse. "
-        f"The dashboard now requires a signed-in session; set {EMAIL_ENV}/{PASSWORD_ENV} "
-        "(or provide an anonymous copy) to let the daily sync read it."
+        f"The upstream spec could not be read: {details}, so there is nothing to parse. "
+        f"Check the {KEY_ENV} secret and the {SPEC_URL} path, which the dashboard "
+        "moved in its 2026-12 release."
     )
 
 
-def fetch_release_id(opener: urllib.request.OpenerDirector | None = None) -> str:
-    response = http_get(HOME_URL, opener)
+def fetch_release_id() -> str:
+    response = http_get(HOME_URL)
     match = RELEASE_RE.search(response.body)
     if not match:
         raise SystemExit(
@@ -238,21 +193,45 @@ def fetch_release_id(opener: urllib.request.OpenerDirector | None = None) -> str
     return match.group(1)
 
 
-def fetch_spec_text(opener: urllib.request.OpenerDirector | None = None, *, authenticated: bool = False) -> str:
-    """Return the upstream spec, refusing a page that is not YAML.
+def fetch_spec_text(*, etag: str = "") -> HttpResponse:
+    """Fetch the upstream spec, returning the response rather than the body.
 
-    Without this guard the redirect to the dashboard home page reached
-    ``yaml.safe_load``, which failed inside an inline ``<script>`` block with a
-    scanner error that hid the real cause (the auth gate).
+    The key goes out as ``Authorization: Bearer …`` on every call, and
+    ``If-None-Match`` carries the last recorded ETag when we have one, so a
+    spec that has not changed answers ``304 Not Modified`` and is not
+    downloaded again. The body is still guarded: a redirect to the dashboard
+    home page reached ``yaml.safe_load`` once and failed inside an inline
+    ``<script>`` block with a scanner error that hid the real cause (the auth
+    gate), so anything that is not a 200 with a YAML body is refused here.
     """
-    response = http_get(SPEC_URL, opener)
+    headers = {"Authorization": f"Bearer {api_key()}"}
+    if etag:
+        headers["If-None-Match"] = etag
+    response = http_get(SPEC_URL, headers=headers)
+    if response.status == 304:
+        return response
     if response.status != 200 or response.looks_like_html:
-        raise SystemExit(_spec_unavailable(response, authenticated))
-    return response.body
+        raise SystemExit(_spec_unavailable(response))
+    return response
 
 
 def read_recorded_release() -> str:
     return RELEASE_FILE.read_text(encoding="utf-8").strip() if RELEASE_FILE.exists() else ""
+
+
+def read_recorded_etag() -> str:
+    return ETAG_FILE.read_text(encoding="utf-8").strip() if ETAG_FILE.exists() else ""
+
+
+def record_etag(value: str) -> None:
+    """Remember the ETag of the spec we last saw, for the next If-None-Match.
+
+    Nothing is written when upstream sends no ETag: an empty file would be
+    worse than no file, since it would suppress the conditional request
+    without ever satisfying it.
+    """
+    if value:
+        ETAG_FILE.write_text(f"{value}\n", encoding="utf-8")
 
 
 def parse_spec(text: str, label: str) -> dict:
@@ -384,13 +363,12 @@ def write_outputs(path: Path | None, values: dict[str, str]) -> None:
 
 
 def run_check(*, dry_run: bool, summary: Path | None, github_output: Path | None) -> None:
-    # Sign in first, even when the release id has not moved: a dead credential
-    # should be reported on the day it dies, not the next time upstream ships.
-    jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-    authenticated = sign_in(opener, jar)
+    # Read the key first, even when the release id has not moved: a missing or
+    # expired key should be reported on the day it happens, not the next time
+    # upstream ships.
+    api_key()
 
-    new_release = fetch_release_id(opener)
+    new_release = fetch_release_id()
     old_release = read_recorded_release()
     print(f"Upstream release: {new_release}")
     print(f"Recorded release: {old_release or '(none recorded)'}")
@@ -403,7 +381,16 @@ def run_check(*, dry_run: bool, summary: Path | None, github_output: Path | None
         write_outputs(github_output, {"changed": "false", "release": new_release})
         return
 
-    new_text = fetch_spec_text(opener, authenticated=authenticated)
+    # The ETag is the second gate: a deploy that moved the stamp but not the
+    # spec answers 304 here, so the document is not downloaded again.
+    etag = read_recorded_etag()
+    response = fetch_spec_text(etag=etag)
+    if response.status == 304:
+        print(f"Release {new_release} moved; the spec content is unchanged (ETag {etag}).")
+        write_outputs(github_output, {"changed": "false", "release": new_release})
+        return
+
+    new_text = response.body
     new_spec = parse_spec(new_text, "The upstream spec")
     old_text = SPEC_FILE.read_text(encoding="utf-8")
     old_spec = parse_spec(old_text, "openapi.yaml")
@@ -412,6 +399,8 @@ def run_check(*, dry_run: bool, summary: Path | None, github_output: Path | None
         # Compare parsed documents, not bytes: upstream may reformat without
         # changing meaning, and a formatting-only PR is noise.
         print(f"Release {new_release} changed the build but not the spec content; nothing to sync.")
+        if not dry_run:
+            record_etag(response.etag)
         write_outputs(github_output, {"changed": "false", "release": new_release})
         return
 
@@ -434,10 +423,11 @@ def run_check(*, dry_run: bool, summary: Path | None, github_output: Path | None
         print(f"Wrote summary to {summary}")
 
     if dry_run:
-        print("Dry run: openapi.yaml and the release record were left untouched.")
+        print("Dry run: openapi.yaml, the release record and the ETag were left untouched.")
     else:
         SPEC_FILE.write_text(new_text, encoding="utf-8")
         RELEASE_FILE.write_text(f"{new_release}\n", encoding="utf-8")
+        record_etag(response.etag)
         print(f"Refreshed {SPEC_FILE} and recorded release {new_release}.")
 
     write_outputs(
