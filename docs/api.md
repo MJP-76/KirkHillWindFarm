@@ -20,7 +20,7 @@
 | Scopes | `owner` (your share, the default) and `site` (whole farm). A key may be restricted to either scope or both; a key limited to one scope **rejects** a request for the other |
 | Rate limit | 120 requests per minute per account, shared across all of the account's keys. Exceeding it returns `429` with a `Retry-After` header in seconds. Per-account limits can be raised by an administrator |
 | Timestamps | UTC ISO-8601. Named ranges use `Europe/London` local day boundaries |
-| Published spec | [`openapi.yaml` at the repository root](https://github.com/MJP-76/KirkHillWindFarm/blob/main/openapi.yaml), copied from the dashboard's own `/api-docs/openapi.yaml` |
+| Published spec | [`openapi.yaml` at the repository root](https://github.com/MJP-76/KirkHillWindFarm/blob/main/openapi.yaml), copied from the dashboard's own [`/api/docs/openapi.yaml`](https://dashboard.kirkhillcoop.org/api/docs/openapi.yaml), which needs `Authorization: Bearer <kh_live_…>` |
 
 Other responses the API can return:
 
@@ -158,12 +158,15 @@ that names it.
   runs daily at 06:23 UTC. It reads the dashboard's build stamp
   (`data-release-id`) from the dashboard home page, and only when that stamp
   moves does it download the spec and compare it *parsed* against our copy.
-- Since the dashboard's 2026-10-23 release, `/api-docs` and its spec require a
-  signed-in session. The job signs in with the `KH_DASHBOARD_EMAIL` /
-  `KH_DASHBOARD_PASSWORD` repository secrets through the dashboard's own
-  `/dashboard-api/login` endpoint; without them it fails with an explicit
-  "the upstream spec is no longer public" message rather than a YAML error.
-  The account must not require a two-factor code.
+- Since the dashboard's 2026-12 release the spec lives at
+  `/api/docs/openapi.yaml` and is served to API keys only, answered as
+  `401 {"message": "Use an API key in the Authorization: Bearer header."}`.
+  The job sends `Authorization: Bearer …` from the `KH_API_KEY` repository
+  secret (generated under Account → API keys) and fails with an explicit
+  "KH_API_KEY is not set" message rather than a YAML error when it is absent.
+  It also records the spec's ETag in `.github/openapi-etag` and sends it back
+  as `If-None-Match`, so a deploy that moved the build stamp without changing
+  the spec answers `304 Not Modified` and is not downloaded again.
 - If the content differs it refreshes `openapi.yaml`, records the release in
   `.github/openapi-release-id`, and opens or updates a single long-lived PR on
   the `chore/openapi-sync` branch listing **new endpoints, new schemas, new
@@ -182,8 +185,10 @@ never sent it. The contract test is a floor, not a guarantee.
 
 ## What we have asked upstream for
 
-See [API feature requests](api-feature-requests.md) for the three open requests
-(intermediate ranges on `/turbines`, a structured curtailment reason, and
-unattended access to the spec) and
-`TODO.md` #55 for the rest of the queue — combined endpoints, `range=custom`
+See [API feature requests](api-feature-requests.md) for the open requests —
+intermediate ranges on `/turbines` and a structured curtailment reason. The
+third, unattended access to the spec, was granted on **2026-12-12**: the spec
+moved to `/api/docs/openapi.yaml` behind an API key, with an RSS changelog at
+`/api/docs/changelog.rss`. `TODO.md` #55 holds the rest of the queue —
+combined endpoints, `range=custom`
 stability, rate-limit documentation, and financial figures owned by the API.

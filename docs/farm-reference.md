@@ -36,4 +36,4 @@ Coordinates: 55.3064, -4.7399.
 - [kirkhillcoop.org/our-story](https://kirkhillcoop.org/our-story) — project history and build timeline
 - [kirkhillcoop.org/the-windfarm](https://kirkhillcoop.org/the-windfarm) — turbine and site specifications
 - [Knights Brown — Kirk Hill Wind Farm](https://knightsbrown.co.uk/project/kirk-hill-wind-farm/) — balance of plant works (substation, cabling, civils)
-- [Kirk Hill Dashboard API docs](https://dashboard.kirkhillcoop.org/api-docs) — OpenAPI reference for the farm data endpoints
+- [Kirk Hill Dashboard API docs](https://dashboard.kirkhillcoop.org/) — OpenAPI reference for the farm data endpoints. The docs page moved inside the signed-in app (Integrations) in the dashboard's 2026-12 release, and the machine-readable spec at [`/api/docs/openapi.yaml`](https://dashboard.kirkhillcoop.org/api/docs/openapi.yaml) needs `Authorization: Bearer <kh_live_…>`
